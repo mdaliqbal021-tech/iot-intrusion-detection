@@ -2,119 +2,110 @@
 
 These notebooks inspect the CICIoT2023 dataset and audit stratified subsets of its existing train, validation, and test splits.
 
-## Run the viva demo
+## Run from a fresh GitHub checkout
 
-Run the commands below from the repository root in Ubuntu WSL. Start Docker Desktop on Windows, enable its WSL integration for Ubuntu, and check that `docker info` and `docker compose version` work in Ubuntu. Use Docker Compose v2 with support for `up --wait`. With the default settings, host ports `18501` (dashboard) and `18080` (API) need to be free.
-
-### Prepare a fresh checkout
-
-Clone the project as shown in [Clone the project and set up Python](#clone-the-project-and-set-up-python), or extract the source ZIP and enter the project directory. If you have the three files below from the rehearsal, copy them into these paths:
-
-- `data/models/xgboost_final.ubj`
-- `data/models/xgboost_final_metadata.json`
-- `data/subsets/ciciot2023_test_stratified_25000_seed42.csv`
-
-Git ignores all three files. If you need to generate them, install Python 3.12 with `venv` support in Ubuntu and run the following from the repository root:
+Use Bash on Linux or Ubuntu WSL, Git, Python 3.12 with `venv` support, and a running Docker engine with the Compose plugin (`up --wait` support). On Windows, start Docker Desktop and enable integration for your Ubuntu WSL distro. Check `docker info` and `docker compose version` in the same shell. You also need a browser, internet access for Python packages, the dataset, Docker images and Spark's Kafka connector, and several GiB of free disk space. The extracted dataset alone is about 2.2 GiB.
 
 ```sh
+git clone --single-branch --branch dev https://github.com/mdaliqbal021-tech/iot-intrusion-detection.git
+cd iot-intrusion-detection
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-jupyter execute --timeout=600 notebooks/02_eda_restart.ipynb
-jupyter execute --timeout=600 notebooks/07_final_test_evaluation.ipynb
 ```
 
-Notebook 02 uses KaggleHub to fetch version 1 of CICIoT2023 and writes the seed-42 train, validation, and test subsets to `data/subsets/`. Allow roughly 2.2 GiB for the extracted dataset, plus space for the subsets and Docker images. See [Get the dataset and run the notebooks](#get-the-dataset-and-run-the-notebooks) for Kaggle authentication and using a local extraction. If all three subset CSVs already exist, skip notebook 02. If only some exist, move them out of `data/subsets/` before rerunning it because the sampling cell refuses to overwrite them. Notebook 07 uses the subsets to export the model and metadata. The demo runs entirely in Docker once the three required files are in place.
+Run the rest of this guide from the repository root, where `README.md` and `requirements.txt` live. If you use GitHub's **Download ZIP**, select the **dev** branch first, extract the ZIP, enter the extracted directory, and start at the Python setup commands. Both the GitHub clone and GitHub source ZIP require you to generate the Git-ignored demo inputs.
 
-### Build the images once
+### Generate the subsets and model
 
-Run this on initial setup or when the images need rebuilding. The build needs internet access to fetch base images and dependencies, including the Spark Kafka connector JARs.
+Notebook 02 downloads version 1 of the public CICIoT2023 dataset through KaggleHub or reuses its cache. The public download works without signing in. To use an existing extraction of version 1, export `CICIOT2023_DATA_DIR` in the same shell before running the notebooks. It must point to the directory containing `CICIOT23/` with `train/train.csv`, `validation/validation.csv`, and `test/test.csv` inside it. [CICIoT2023 on Kaggle](https://www.kaggle.com/datasets/himadri07/ciciot2023)
 
 ```sh
+export CICIOT2023_DATA_DIR="/path/to/extracted/dataset"  # Optional. Omit for automatic download.
+```
+
+Find the three seed-42 subsets in `data/subsets/` after Notebook 02 finishes.
+
+- `ciciot2023_train_stratified_100000_seed42.csv`
+- `ciciot2023_validation_stratified_25000_seed42.csv`
+- `ciciot2023_test_stratified_25000_seed42.csv`
+
+If all three subsets already exist, skip Notebook 02. If only some exist, move those CSVs out of `data/subsets/` and run Notebook 02 to regenerate the whole set. Its sampling cell refuses to overwrite existing subsets.
+
+Run the following from the repository root with the Python 3.12 environment active. For a complete existing subset set, remove the Notebook 02 argument from the first line. Notebook 07 trains and evaluates the final XGBoost model and exports the model, metadata, and the 32-row CLI check fixtures into `data/models/`. The command executes both notebooks in memory and preserves the checked-in outputs.
+
+```sh
+python - notebooks/02_eda_restart.ipynb notebooks/07_final_test_evaluation.ipynb <<'PYTHON'
+import sys
+from pathlib import Path
+
+import nbformat
+from nbclient import NotebookClient
+
+for path in sys.argv[1:]:
+    print(f"Running {path}", flush=True)
+    notebook = nbformat.read(path, as_version=4)
+    NotebookClient(notebook, timeout=1200, resources={"metadata": {"path": str(Path.cwd())}}).execute()
+    print(f"Completed {path}", flush=True)
+PYTHON
+```
+
+### Check the demo inputs
+
+Before starting Docker, confirm that all three paths below are regular files with nonzero sizes. If the test CSV is missing, follow the subset steps above. If either model file is missing, run Notebook 07 through its export cell after ensuring all three subsets exist.
+
+```sh
+ls -lh data/models/xgboost_final.ubj \
+  data/models/xgboost_final_metadata.json \
+  data/subsets/ciciot2023_test_stratified_25000_seed42.csv
+```
+
+Use SHA-256 to check that the 25,000-row test CSV matches the original replay catalog byte for byte.
+
+```sh
+sha256sum -c <<'SHA256'
+9a6b68f43ac6da53c56acd0833c65c93eaa56ab0ea150b12ea61d06d49866b12  data/subsets/ciciot2023_test_stratified_25000_seed42.csv
+SHA256
+```
+
+If the check fails, verify that the source is Kaggle dataset version 1, move all three subset CSVs out of `data/subsets/`, and rerun both notebooks in the pinned Python environment. Use the Record 133 score below as a reference only after the checksum reports `OK`.
+
+### Build and start the demo
+
+The default localhost ports are `18501` for the dashboard and `18080` for the API. If either is busy, export `IOT_DASHBOARD_PORT` or `IOT_API_PORT` with a free port and substitute it in the URLs. To run alongside another checkout, also export a distinct `COMPOSE_PROJECT_NAME` before building and keep it set through shutdown.
+
+```sh
+mkdir -p data/replay
 docker compose -f infra/compose.yaml build dashboard api replay-worker spark
-```
-
-### Start the demo with existing images
-
-```sh
 docker compose -f infra/compose.yaml up -d --no-build --wait dashboard replay-worker
-```
-
-Compose also starts the API, Kafka, Cassandra, and the one-time Cassandra schema initializer. The first startup can pull the Kafka and Cassandra images. Check service status with:
-
-```sh
 docker compose -f infra/compose.yaml ps -a
 ```
 
-The dashboard, API, Kafka, and Cassandra should be healthy, the replay worker should be running, and `cassandra-init` should show `Exited (0)`.
+The dashboard, API, Kafka, and Cassandra should show as healthy, the replay worker should be running, and `cassandra-init` should show `Exited (0)`. On first startup, Compose may need to pull the Kafka and Cassandra images and wait a minute or more for Cassandra to initialize. Compose mounts the model, metadata, and test CSV read-only and writes replay job files to `data/replay/`. The Cassandra schema and the dashboard's Model results figures ship in the checkout.
 
-### Replay one test record
+### Get the first stored prediction
 
-1. Open [http://127.0.0.1:18501](http://127.0.0.1:18501) in your browser. In the sidebar, select **Replay** under **View**.
-2. For a preset, leave **Use the record number below** unchecked and pick **Example 1 · Benign traffic** or **Example 2 · DDoS traffic** under **Choose a test record**. For a numbered record, expand **Browse all 25,000 test records**, check **Use the record number below**, and enter a value in **Record number**.
-3. Confirm the **Will replay Record …** line and click **Start replay**. Keep the same record selected while it runs.
-4. Wait for **Selected record replay** to show **Replay status** as **Completed**, alongside **Predicted class**, **Attack score**, and **Decision threshold**. These appear when the dashboard has retrieved the verified prediction from Cassandra. To show the feature contributions for that run, switch **View** to **Explain prediction**.
+1. Open [http://127.0.0.1:18501](http://127.0.0.1:18501). In the sidebar, select **Replay** under **View**.
+2. Choose **Example 1 · Benign traffic** and leave **Use the record number below** unchecked. Check that the page says **Will replay Record 133**, then click **Start replay**. Keep the same record selected while it runs.
+3. Wait for **Replay status** to show **Completed**. With the verified catalog, the stored prediction should show **Benign**, an attack score around **0.12054**, and a threshold of **0.5**. You can also [read the stored prediction through the API](#dashboard-and-prediction-api-details).
 
-Numbers 1–25,000 are the one-based row numbers in the held-out test subset. The 32-row fixture generated by notebook 07 is for the separate CLI smoke test (`bash infra/run_replay.sh --cassandra --smoke`).
-
-### Shut down after the demo
+To try another row, choose **Example 2 · DDoS traffic** or expand **Browse all 25,000 test records**, check **Use the record number below**, and select a one-based row number. Use **Explain prediction** to see the feature contributions for the completed run.
 
 ```sh
 docker compose -f infra/compose.yaml down
 ```
 
-This removes the containers and preserves the Cassandra volume and replay files.
+Shutdown preserves the Cassandra volume and local replay files.
 
-## Clone the project and set up Python
+If you received a separately packaged demo ZIP containing the three files listed above, extract it, enter its repository root, and run the input checks before building. GitHub's source ZIP uses the generation steps above.
 
-From a Linux or WSL shell, clone the branch containing the serving code. The example uses `dev`. If you received the source ZIP, extract it and open the extracted `iot-intrusion-detection/` directory instead.
+## Research reproduction and host-side tools
 
-```sh
-git clone --branch dev https://github.com/mdaliqbal021-tech/iot-intrusion-detection.git
-cd iot-intrusion-detection
-```
+Use the Python 3.12 environment above. In VS Code, select the project's `.venv` kernel. Notebooks 02 and 07 support both the repository root and `notebooks/` as kernel working directories.
 
-For the notebook and host-side CLI walkthroughs below, install Python 3.12, Python 3.10, Docker Compose, and `curl`, then set up the environments:
+Run [Notebook 01](notebooks/01_dataset_inspection.ipynb) for dataset inspection and [Notebook 02](notebooks/02_eda_restart.ipynb) for subset sampling, class proportions, and the saved subset audits. Use the [dataset setup above](#generate-the-subsets-and-model) for the local extraction override and subset regeneration. For an interactive audit of existing subsets in Notebook 02, skip the sampling cell. Run [Notebook 07](notebooks/07_final_test_evaluation.ipynb) for held-out evaluation, model export, and the 32-row parity fixtures `xgboost_final_check_input.csv` and `xgboost_final_check_expected.csv`.
 
-```sh
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python3.10 -m venv --without-pip .venv/replay-310
-```
-
-The Python 3.12 `.venv` runs notebooks and the local batch tools. The replay launcher uses `.venv/replay-310` for host-side replay checks. Docker supplies Python 3.10 to the Spark driver and workers and Python 3.12 to FastAPI and Streamlit. No host-installed Cassandra or Spark is required.
-
-For interactive notebooks in VS Code, select the project's Python 3.12 `.venv` kernel. The repo root and `notebooks/` are both supported as kernel working directories.
-
-## Get the dataset and run the notebooks
-
-Both notebooks use version 1 of the [CICIoT2023 dataset on Kaggle](https://www.kaggle.com/datasets/himadri07/ciciot2023). The first dataset-loading cell downloads it through KaggleHub or reuses its local cache. If Kaggle prompts for authentication, follow the [KaggleHub authentication instructions](https://github.com/Kaggle/kagglehub#authenticate). Allow space for the roughly 2.2 GiB of extracted CSV files and the generated subsets.
-
-To use an existing extraction, set `CICIOT2023_DATA_DIR` before launching your notebook editor. Point it to the directory containing `CICIOT23/`, which contains `train/train.csv`, `validation/validation.csv`, and `test/test.csv`.
-
-```sh
-export CICIOT2023_DATA_DIR="/path/to/extracted/dataset"
-```
-
-1. Run [`01_dataset_inspection.ipynb`](notebooks/01_dataset_inspection.ipynb) from top to bottom for dataset inspection.
-2. Run [`02_eda_restart.ipynb`](notebooks/02_eda_restart.ipynb) from top to bottom to recreate the subsets. The **Stratified random subsets and class proportions** section uses seed 42 and writes 100,000 training rows, 25,000 validation rows, and 25,000 test rows to `data/subsets/`. The following cells report class proportions and audit the saved CSVs.
-
-The sampling cell refuses to overwrite existing CSVs. To reuse them, skip the cell that writes the subsets. To regenerate them, move the three existing CSVs out of `data/subsets/` before running that cell.
-
-The virtual environment and dataset files are local to each checkout.
-
-### Regenerate the model files for serving
-
-From the repo root, activate the Python 3.12 environment. Run notebook 02 on a fresh checkout to generate the three subset CSVs. If the subsets already exist, start with notebook 07.
-
-```sh
-source .venv/bin/activate
-jupyter execute --timeout=600 notebooks/02_eda_restart.ipynb
-jupyter execute --timeout=600 notebooks/07_final_test_evaluation.ipynb
-```
-
-Notebook 07 writes the Git-ignored export and metadata (`xgboost_final.ubj` and `xgboost_final_metadata.json`) and the 32-row check files (`xgboost_final_check_input.csv` and `xgboost_final_check_expected.csv`) to `data/models/`. The terminal commands leave the checked-in notebook outputs intact.
+The host-side replay CLI also needs Python 3.10 with `venv` support. Docker supplies Python, Java, Spark, Kafka, and Cassandra for the dashboard demo. Use `curl` for the optional API checks below.
 
 ## Notebook conventions
 
@@ -184,7 +175,7 @@ The 1,000-row repetitions use the same first 1,000 held-out test records. Inspec
 
 ## Dashboard and prediction API details
 
-Follow [Run the viva demo](#run-the-viva-demo) to start the services. The held-out CSV and deployed model files are mounted read-only. The technical source-record ID is the zero-based row position paired with the SHA-256 of the fixed seed-42 CSV (`9a6b68f43ac6da53c56acd0833c65c93eaa56ab0ea150b12ea61d06d49866b12` for the evaluated subset). Each new replay has its own run ID and one within-run event with ID 0. Retries of the same submission reuse the run ID. **Completed run** opens saved results, including CLI runs. **Prediction history** shows recent Cassandra results.
+Follow [Run from a fresh GitHub checkout](#run-from-a-fresh-github-checkout) to start the services. The held-out CSV and deployed model files are mounted read-only. The technical source-record ID is the zero-based row position paired with the SHA-256 of the fixed seed-42 CSV (`9a6b68f43ac6da53c56acd0833c65c93eaa56ab0ea150b12ea61d06d49866b12` for the evaluated subset). Each new replay has its own run ID and one within-run event with ID 0. Retries of the same submission reuse the run ID. **Completed run** opens saved results, including CLI runs. **Prediction history** shows recent Cassandra results.
 
 For the viva, start **Example 1 · Benign traffic** in **Replay**, wait for **Completed**, then select **Explain prediction**. The bars show the largest signed contributions in raw log-odds from the model and exact input used by Spark. **Verify the score reconstruction** shows the bias, sum across all features, model margin, and score checked against Cassandra. Switch to **Example 2 · DDoS traffic** and start another replay to explain the attack example. To explain an older single-record run, select its test record and replay it to capture the explanation.
 
@@ -193,12 +184,18 @@ Open **Model results** to review the validation comparison from notebook 05, the
 The equivalent API submission returns a queued run ID. Poll its replay status until it completes, then read its Cassandra result through the existing predictions endpoint.
 
 ```sh
-curl -fsS localhost:18080/replays -H 'Content-Type: application/json' -d '{"source_record_id":132}'
+run_id=$(curl -fsS localhost:18080/replays -H 'Content-Type: application/json' \
+  -d '{"source_record_id":132}' | .venv/bin/python -c 'import json, sys; print(json.load(sys.stdin)["run_id"])')
 curl -fsS "localhost:18080/replays/$run_id"
+```
+
+Repeat the status request until it reports `completed`, then fetch the stored prediction.
+
+```sh
 curl -fsS "localhost:18080/runs/$run_id/predictions"
 ```
 
-Set `run_id` to the ID returned by the submission. API clients can send a UUIDv4 `request_id` and the catalog's `dataset_sha256` with the source ID for safe submission retries. **Technical details** supplies the exact read-only Cassandra command for the displayed prediction. For a selected single-record replay, the command is:
+API clients can send a UUIDv4 `request_id` and the catalog's `dataset_sha256` with the source ID for safe submission retries. **Technical details** supplies the exact read-only Cassandra command for the displayed prediction. For a selected single-record replay, the command is:
 
 ```sh
 docker compose -f infra/compose.yaml exec -T cassandra cqlsh -e "SELECT run_id, replay_id, attack_score, predicted_class FROM iot_replay.predictions WHERE run_id = '$run_id' AND replay_id = 0;"
