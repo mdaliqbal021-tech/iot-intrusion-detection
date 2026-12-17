@@ -2,6 +2,8 @@
 
 These notebooks inspect the CICIoT2023 dataset and audit stratified subsets of its existing train, validation, and test splits.
 
+Start with [Notebook 10 · Dissertation evidence](notebooks/10_dissertation_evidence.ipynb) for the dataset audits, model comparisons, tuning chronology, held-out results, inference timings and replay checks. Saved outputs and a source index support offline review. To rerun, use the subsets and export from 02 and 07, the logistic pipeline from the training command below and the saved outputs in 01–09. Full replay parity also requires the original local replay directory.
+
 ## Run from a fresh GitHub checkout
 
 Use Bash on Linux or Ubuntu WSL, Git, Python 3.12 with `venv` support, and a running Docker engine with the Compose plugin (`up --wait` support). On Windows, start Docker Desktop and enable integration for your Ubuntu WSL distro. Check `docker info` and `docker compose version` in the same shell. You also need a browser, internet access for Python packages, the dataset, Docker images and Spark's Kafka connector, and several GiB of free disk space. The extracted dataset alone is about 2.2 GiB.
